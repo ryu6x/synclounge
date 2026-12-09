@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>SyncLounge — Watch Party, Voice/Video & Local Music</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -190,7 +190,7 @@
                   <input id="local-audio-vol" type="range" min="0" max="1" step="0.02" value="0.85" class="vol-slider" title="Your local volume" />
                 </div>
               </div>
-              <audio id="local-audio-el" preload="auto"></audio>
+              <audio id="local-audio-el" preload="auto" playsinline></audio>
             </div>
 
             <!-- Local Video Container -->
@@ -204,6 +204,11 @@
                 🔊 Tap to Sync &amp; Enable Audio
               </button>
             </div>
+
+            <!-- Floating Muted-Autoplay Pill (auto-starts muted when browser blocks sound) -->
+            <button id="unmute-pill-btn" type="button" class="unmute-pill hidden">
+              🔇 Browser muted autoplay — Tap to Unmute
+            </button>
 
             <!-- Drag & Drop Upload Overlay -->
             <div id="drop-overlay" class="drop-overlay hidden">
@@ -321,8 +326,9 @@
           <div class="queue-toolbar">
             <span>Shared Queue</span>
             <div class="queue-toolbar-btns">
-              <button id="queue-prev-btn" type="button" class="btn-ghost btn-xs">⏮ Prev</button>
-              <button id="queue-next-btn" type="button" class="btn-ghost btn-xs">Next ⏭</button>
+              <button id="queue-play-all-btn" type="button" class="btn-primary btn-xs" title="Play queue from start for everyone">▶ Play All</button>
+              <button id="queue-prev-btn" type="button" class="btn-ghost btn-xs">⏮</button>
+              <button id="queue-next-btn" type="button" class="btn-ghost btn-xs">⏭</button>
             </div>
           </div>
           <div id="queue-list" class="queue-list">
@@ -350,6 +356,9 @@
       </aside>
     </div>
   </div>
+
+  <!-- Persistent container for remote WebRTC voice audio elements (never display:none) -->
+  <div id="remote-audio-bin" class="remote-audio-bin" aria-hidden="true"></div>
 
   <script src="https://www.youtube.com/iframe_api"></script>
   <script src="/app.js"></script>

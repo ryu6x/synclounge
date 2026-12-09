@@ -12,7 +12,7 @@
     localAudioTrack: null,
     localVideoTrack: null,
     localStream: new MediaStream(),
-    peers: new Map(), // peerId -> { id, name, micOn, camOn, pc, remoteStream, pendingIce, mutedByMe, speaking, cardEl }
+    peers: new Map(), // peerId -> { id, name, micOn, camOn, pc, makingOffer, ignoreOffer, remoteAudioStream, remoteVideoStream, audioEl, pendingIce, mutedByMe, speaking, iceState }
     queue: [],
     playback: null,
     playbackReceivedAt: 0,
@@ -20,6 +20,7 @@
     ytReady: false,
     ytPlayer: null,
     ytLoadedVideoId: null,
+    ytWatchdogTimer: null,
     ignoreYtUntil: 0,
     localLoadedItemId: null,
     ignoreLocalEventsUntil: 0,
@@ -31,11 +32,15 @@
     micAnalyserCtx: null,
     selfSpeaking: false,
     pendingAutoplayAction: null,
+    autoMutedFallback: false,
+    audioUnlocked: false,
   };
 
   const ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ];
 
   // ================= DOM REFS =================
@@ -64,7 +69,6 @@
   const leaveRoomBtn = $('leave-room-btn');
 
   const mediaStage = $('media-stage');
-  const stageBody = $('stage-body');
   const stageEmpty = $('stage-empty');
   const stageSourceBadge = $('stage-source-badge');
   const stageTitle = $('stage-title');
@@ -89,8 +93,10 @@
 
   const autoplayOverlay = $('autoplay-overlay');
   const autoplayUnlockBtn = $('autoplay-unlock-btn');
+  const unmutePillBtn = $('unmute-pill-btn');
   const dropOverlay = $('drop-overlay');
   const reactionsLayer = $('reactions-layer');
+  const remoteAudioBin = $('remote-audio-bin');
 
   const ytForm = $('yt-form');
   const ytUrlInput = $('yt-url-input');
@@ -113,6 +119,7 @@
   const chatUnreadDot = $('chat-unread-dot');
   const queueList = $('queue-list');
   const queueCountBadge = $('queue-count-badge');
+  const queuePlayAllBtn = $('queue-play-all-btn');
   const queuePrevBtn = $('queue-prev-btn');
   const queueNextBtn = $('queue-next-btn');
   const peopleList = $('people-list');
@@ -178,8 +185,79 @@
     }
   }
 
+  // Unlock Web Audio & HTMLMediaElements during user gestures
+  function unlockAudioOnGesture() {
+    state.audioUnlocked = true;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      if (!state.micAnalyserCtx) state.micAnalyserCtx = new Ctx();
+      if (state.micAnalyserCtx.state === 'suspended') {
+        state.micAnalyserCtx.resume().catch(() => {});
+      }
+      if (!state.audioCtx) state.audioCtx = new Ctx();
+      if (state.audioCtx.state === 'suspended') {
+        state.audioCtx.resume().catch(() => {});
+      }
+      try {
+        const buf = state.audioCtx.createBuffer(1, 1, 22050);
+        const src = state.audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.connect(state.audioCtx.destination);
+        src.start(0);
+      } catch {}
+    }
+
+    // Resume any remote peer voice audio elements
+    for (const peer of state.peers.values()) {
+      if (peer.audioEl && peer.remoteAudioStream && !peer.mutedByMe) {
+        peer.audioEl.muted = false;
+        peer.audioEl.play().catch(() => {});
+      }
+    }
+
+    // If media was auto-started muted by browser policy, unmute it now
+    if (state.autoMutedFallback) {
+      unmuteMediaPlayback();
+    }
+  }
+
+  function unmuteMediaPlayback() {
+    state.autoMutedFallback = false;
+    unmutePillBtn.classList.add('hidden');
+    if (state.playback?.type === 'youtube' && state.ytPlayer?.unMute) {
+      state.ytPlayer.unMute();
+      state.ytPlayer.setVolume?.(100);
+    } else if (state.playback?.type === 'local') {
+      const el = getActiveLocalElement();
+      if (el) {
+        el.muted = false;
+        el.play().catch(() => {});
+      }
+    }
+  }
+
+  unmutePillBtn.addEventListener('click', () => {
+    unlockAudioOnGesture();
+    unmuteMediaPlayback();
+    if (state.playback?.type === 'youtube' && state.ytPlayer?.seekTo) {
+      const expected = getExpectedPosition();
+      if (Math.abs((state.ytPlayer.getCurrentTime?.() || 0) - expected) > 1.5) {
+        state.ignoreYtUntil = Date.now() + 900;
+        state.ytPlayer.seekTo(expected, true);
+      }
+    }
+  });
+
+  // Unlock on first touch/click anywhere in room
+  document.addEventListener('pointerdown', () => {
+    if (state.myPeerId) {
+      unlockAudioOnGesture();
+    }
+  }, { passive: true });
+
   // ================= MEDIA DEVICES (MIC & CAM) =================
   async function toggleMic() {
+    unlockAudioOnGesture();
     if (!state.micOn) {
       try {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -190,6 +268,7 @@
         });
         const track = stream.getAudioTracks()[0];
         if (!track) throw new Error('No microphone track available');
+        track.enabled = true;
         if (state.localAudioTrack) {
           state.localAudioTrack.stop();
           state.localStream.removeTrack(state.localAudioTrack);
@@ -199,7 +278,7 @@
         state.micOn = true;
         setupSelfVoiceDetector();
       } catch (err) {
-        toast(`Mic error: ${err.message || 'Permission denied'}`, 'error');
+        toast(`Mic error: ${err.message || 'Permission denied'}`, 'error', 4500);
         return;
       }
     } else {
@@ -222,6 +301,7 @@
   }
 
   async function toggleCam() {
+    unlockAudioOnGesture();
     if (!state.camOn) {
       try {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -232,6 +312,7 @@
         });
         const track = stream.getVideoTracks()[0];
         if (!track) throw new Error('No camera track available');
+        track.enabled = true;
         if (state.localVideoTrack) {
           state.localVideoTrack.stop();
           state.localStream.removeTrack(state.localVideoTrack);
@@ -240,7 +321,7 @@
         state.localStream.addTrack(track);
         state.camOn = true;
       } catch (err) {
-        toast(`Camera error: ${err.message || 'Permission denied'}`, 'error');
+        toast(`Camera error: ${err.message || 'Permission denied'}`, 'error', 4500);
         return;
       }
     } else {
@@ -289,6 +370,56 @@
   }
 
   // ================= WEBRTC MESH =================
+  function ensurePeerAudioEl(peer) {
+    if (peer.audioEl) return peer.audioEl;
+    const audioEl = document.createElement('audio');
+    audioEl.autoplay = true;
+    audioEl.playsInline = true;
+    audioEl.volume = 1.0;
+    audioEl.muted = Boolean(peer.mutedByMe);
+    remoteAudioBin.appendChild(audioEl);
+    peer.audioEl = audioEl;
+    return audioEl;
+  }
+
+  function playPeerAudio(peer) {
+    const audioEl = ensurePeerAudioEl(peer);
+    if (!peer.remoteAudioStream) return;
+    if (audioEl.srcObject !== peer.remoteAudioStream) {
+      audioEl.srcObject = peer.remoteAudioStream;
+    }
+    audioEl.muted = Boolean(peer.mutedByMe);
+    if (!peer.mutedByMe) {
+      audioEl.play().catch((err) => {
+        if (err && err.name === 'NotAllowedError') {
+          showAutoplayPrompt(() => {
+            unlockAudioOnGesture();
+            audioEl.play().catch(() => {});
+          });
+        }
+      });
+    }
+  }
+
+  async function renegotiatePeer(peer) {
+    if (!peer.pc || peer.pc.signalingState !== 'stable') return;
+    try {
+      peer.makingOffer = true;
+      const offer = await peer.pc.createOffer();
+      await peer.pc.setLocalDescription(offer);
+      sendWs({
+        type: 'webrtc-signal',
+        toPeerId: peer.id,
+        signalType: 'offer',
+        data: peer.pc.localDescription,
+      });
+    } catch (err) {
+      console.warn('Renegotiation error:', err);
+    } finally {
+      peer.makingOffer = false;
+    }
+  }
+
   async function replaceTrackOnAllPeers(kind, newTrack) {
     for (const peer of state.peers.values()) {
       if (!peer.pc) continue;
@@ -298,7 +429,16 @@
       );
       if (t && t.sender) {
         try {
+          t.direction = 'sendrecv';
           await t.sender.replaceTrack(newTrack || null);
+          if (
+            newTrack &&
+            t.currentDirection &&
+            t.currentDirection !== 'sendrecv' &&
+            t.currentDirection !== 'sendonly'
+          ) {
+            await renegotiatePeer(peer);
+          }
         } catch (err) {
           console.warn('replaceTrack error:', err);
         }
@@ -315,8 +455,15 @@
 
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     peer.pc = pc;
+    peer.makingOffer = false;
+    peer.ignoreOffer = false;
+    peer.isPolite = state.myPeerId < remotePeerId;
     peer.pendingIce = [];
-    peer.remoteStream = new MediaStream();
+    peer.remoteAudioStream = new MediaStream();
+    peer.remoteVideoStream = new MediaStream();
+    peer.iceState = 'checking';
+
+    ensurePeerAudioEl(peer);
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
@@ -329,29 +476,32 @@
       }
     };
 
-    pc.ontrack = (event) => {
-      const track = event.track;
-      const existing = peer.remoteStream.getTracks().find((t) => t.id === track.id);
-      if (!existing) {
-        peer.remoteStream.addTrack(track);
-      }
-      attachRemoteStreamToCard(peer);
-      if (track.kind === 'audio') {
-        setupRemoteVoiceDetector(peer);
+    pc.oniceconnectionstatechange = () => {
+      peer.iceState = pc.iceConnectionState;
+      updatePeerConnectionBadge(peer);
+      if (pc.iceConnectionState === 'failed' && isInitiator) {
+        pc.restartIce?.();
       }
     };
 
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') {
-        // Attempt clean ICE restart if initiator
-        if (isInitiator) {
-          pc.restartIce?.();
-        }
+    pc.ontrack = (event) => {
+      const track = event.track;
+      if (track.kind === 'audio') {
+        peer.remoteAudioStream = new MediaStream([track]);
+        playPeerAudio(peer);
+        setupRemoteVoiceDetector(peer);
+        track.onunmute = () => {
+          playPeerAudio(peer);
+          setupRemoteVoiceDetector(peer);
+        };
+      } else if (track.kind === 'video') {
+        peer.remoteVideoStream = new MediaStream([track]);
+        attachRemoteStreamToCard(peer);
+        track.onunmute = () => attachRemoteStreamToCard(peer);
       }
     };
 
     if (isInitiator) {
-      // Pre-allocate audio & video sendrecv transceivers so toggling mic/cam later needs zero SDP renegotiation
       if (state.localAudioTrack) {
         pc.addTransceiver(state.localAudioTrack, { direction: 'sendrecv', streams: [state.localStream] });
       } else {
@@ -364,18 +514,7 @@
         pc.addTransceiver('video', { direction: 'sendrecv' });
       }
 
-      try {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        sendWs({
-          type: 'webrtc-signal',
-          toPeerId: remotePeerId,
-          signalType: 'offer',
-          data: pc.localDescription,
-        });
-      } catch (err) {
-        console.error('Failed creating WebRTC offer:', err);
-      }
+      await renegotiatePeer(peer);
     }
 
     return pc;
@@ -387,11 +526,18 @@
     if (!peer) return;
 
     if (signalType === 'offer') {
-      const pc = await createPeerConnection(fromPeerId, false);
+      let pc = peer.pc;
+      if (!pc) {
+        pc = await createPeerConnection(fromPeerId, false);
+      }
+
+      const offerCollision = peer.makingOffer || pc.signalingState !== 'stable';
+      peer.ignoreOffer = !peer.isPolite && offerCollision;
+      if (peer.ignoreOffer) return;
+
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(data));
 
-        // Bind our local tracks to the negotiated transceivers
         for (const t of pc.getTransceivers()) {
           const kind = t.receiver?.track?.kind;
           if (kind === 'audio') {
@@ -425,6 +571,7 @@
         console.error('Error handling WebRTC answer:', err);
       }
     } else if (signalType === 'ice') {
+      if (peer.ignoreOffer) return;
       if (!peer.pc || !peer.pc.remoteDescription) {
         peer.pendingIce.push(data);
       } else {
@@ -438,7 +585,7 @@
   }
 
   async function flushPendingIce(peer) {
-    if (!peer.pc || !peer.pendingIce.length) return;
+    if (!peer.pc || !peer.pc.remoteDescription || !peer.pendingIce.length) return;
     const items = peer.pendingIce.splice(0);
     for (const c of items) {
       try {
@@ -449,13 +596,13 @@
     }
   }
 
-  // Voice Activity Detection for glowing speaking border
+  // Voice Activity Detection
   function getMicAudioCtx() {
     if (!state.micAnalyserCtx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (Ctx) state.micAnalyserCtx = new Ctx();
     }
-    if (state.micAnalyserCtx && state.micAnalyserCtx.state === 'suspended') {
+    if (state.micAnalyserCtx && state.micAnalyserCtx.state === 'suspended' && state.audioUnlocked) {
       state.micAnalyserCtx.resume().catch(() => {});
     }
     return state.micAnalyserCtx;
@@ -478,7 +625,7 @@
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i];
         const avg = sum / data.length;
-        onLevel(avg > 14);
+        onLevel(avg > 10);
         setTimeout(tick, 140);
       };
       tick();
@@ -507,8 +654,8 @@
 
   function setupRemoteVoiceDetector(peer) {
     if (peer.stopVoiceMonitor) peer.stopVoiceMonitor();
-    if (!peer.remoteStream || peer.remoteStream.getAudioTracks().length === 0) return;
-    peer.stopVoiceMonitor = createStreamVolumeMonitor(peer.remoteStream, (speaking) => {
+    if (!peer.remoteAudioStream || peer.remoteAudioStream.getAudioTracks().length === 0) return;
+    peer.stopVoiceMonitor = createStreamVolumeMonitor(peer.remoteAudioStream, (speaking) => {
       const next = peer.micOn && !peer.mutedByMe && speaking;
       if (next !== peer.speaking) {
         peer.speaking = next;
@@ -519,15 +666,32 @@
   }
 
   // ================= PARTICIPANTS UI =================
+  function updatePeerConnectionBadge(peer) {
+    const card = document.querySelector(`.peer-card[data-peer-id="${peer.id}"]`);
+    if (!card) return;
+    const netEl = card.querySelector('.peer-net-status');
+    if (!netEl) return;
+    if (peer.iceState === 'connected' || peer.iceState === 'completed') {
+      netEl.className = 'peer-net-status ok';
+      netEl.textContent = '';
+    } else if (peer.iceState === 'failed' || peer.iceState === 'disconnected') {
+      netEl.className = 'peer-net-status warn';
+      netEl.textContent = '⚠ Reconnecting';
+    } else {
+      netEl.className = 'peer-net-status';
+      netEl.textContent = '•••';
+    }
+  }
+
   function attachRemoteStreamToCard(peer) {
     const card = document.querySelector(`.peer-card[data-peer-id="${peer.id}"]`);
     if (!card) return;
     const videoEl = card.querySelector('video');
-    if (videoEl) {
-      if (videoEl.srcObject !== peer.remoteStream) {
-        videoEl.srcObject = peer.remoteStream;
+    if (videoEl && peer.remoteVideoStream) {
+      if (videoEl.srcObject !== peer.remoteVideoStream) {
+        videoEl.srcObject = peer.remoteVideoStream;
       }
-      videoEl.muted = Boolean(peer.mutedByMe);
+      videoEl.muted = true; // Audio is always played via dedicated peer.audioEl
       videoEl.play().catch(() => {});
     }
   }
@@ -563,15 +727,16 @@
       card.className = `peer-card${peer.speaking ? ' speaking' : ''}`;
       card.dataset.peerId = peer.id;
       card.innerHTML = `
-        <video autoplay playsinline class="${peer.camOn ? '' : 'hidden'}"></video>
+        <video autoplay muted playsinline class="${peer.camOn ? '' : 'hidden'}"></video>
         <div class="peer-avatar ${peer.camOn ? 'hidden' : ''}">
           <div class="peer-avatar-circle">${escapeHtml((peer.name[0] || '?').toUpperCase())}</div>
         </div>
+        <span class="peer-net-status"></span>
         <div class="peer-overlay-bottom">
           <span class="peer-name-pill">${escapeHtml(peer.name)}</span>
           <div class="peer-badges">
             <button type="button" class="peer-mute-btn" title="Mute/Unmute for you">
-              ${peer.mutedByMe ? '🔇 Muted' : '🔊'}
+              ${peer.mutedByMe ? '🔇' : '🔊'}
             </button>
             <span class="mini-badge ${peer.micOn ? '' : 'off'}">${peer.micOn ? '🎙️' : '🔇'}</span>
           </div>
@@ -580,12 +745,15 @@
       const muteBtn = card.querySelector('.peer-mute-btn');
       muteBtn.addEventListener('click', () => {
         peer.mutedByMe = !peer.mutedByMe;
-        const v = card.querySelector('video');
-        if (v) v.muted = peer.mutedByMe;
-        muteBtn.textContent = peer.mutedByMe ? '🔇 Muted' : '🔊';
+        if (peer.audioEl) {
+          peer.audioEl.muted = peer.mutedByMe;
+          if (!peer.mutedByMe) peer.audioEl.play().catch(() => {});
+        }
+        muteBtn.textContent = peer.mutedByMe ? '🔇' : '🔊';
       });
       videoGrid.appendChild(card);
       attachRemoteStreamToCard(peer);
+      updatePeerConnectionBadge(peer);
     }
 
     const total = 1 + state.peers.size;
@@ -624,6 +792,23 @@
     }
   };
 
+  function runYouTubeAutoplayWatchdog(player) {
+    if (state.ytWatchdogTimer) clearTimeout(state.ytWatchdogTimer);
+    state.ytWatchdogTimer = setTimeout(() => {
+      if (!state.playback || state.playback.type !== 'youtube' || !state.playback.isPlaying) return;
+      if (!player || typeof player.getPlayerState !== 'function') return;
+      const st = player.getPlayerState();
+      // If unmuted autoplay was blocked by browser (UNSTARTED=-1, CUED=5, PAUSED=2), start muted in sync
+      if (st !== window.YT.PlayerState.PLAYING && st !== window.YT.PlayerState.BUFFERING) {
+        state.ignoreYtUntil = Date.now() + 1200;
+        player.mute?.();
+        player.playVideo?.();
+        state.autoMutedFallback = true;
+        unmutePillBtn.classList.remove('hidden');
+      }
+    }, 850);
+  }
+
   function ensureYouTubePlayer(videoId, startSeconds, autoPlay) {
     return new Promise((resolve) => {
       if (state.ytPlayer) {
@@ -631,11 +816,10 @@
         return;
       }
       if (!window.YT || !window.YT.Player) {
-        toast('YouTube player is loading, retrying...', 'info');
-        setTimeout(() => ensureYouTubePlayer(videoId, startSeconds, autoPlay).then(resolve), 400);
+        setTimeout(() => ensureYouTubePlayer(videoId, startSeconds, autoPlay).then(resolve), 350);
         return;
       }
-      state.ignoreYtUntil = Date.now() + 1400;
+      state.ignoreYtUntil = Date.now() + 1600;
       state.ytLoadedVideoId = videoId;
       state.ytPlayer = new window.YT.Player('yt-player', {
         videoId,
@@ -651,8 +835,12 @@
             if (startSeconds > 1) {
               e.target.seekTo(startSeconds, true);
             }
-            if (autoPlay) e.target.playVideo();
-            else e.target.pauseVideo();
+            if (autoPlay) {
+              e.target.playVideo();
+              runYouTubeAutoplayWatchdog(e.target);
+            } else {
+              e.target.pauseVideo();
+            }
             resolve(e.target);
           },
           onStateChange: handleYtStateChange,
@@ -715,15 +903,20 @@
   // ================= LOCAL AUDIO / VIDEO & VISUALIZER =================
   function ensureAudioVisualizer() {
     if (state.visualizerSourceCreated) {
-      if (state.audioCtx && state.audioCtx.state === 'suspended') {
+      if (state.audioCtx && state.audioCtx.state === 'suspended' && state.audioUnlocked) {
         state.audioCtx.resume().catch(() => {});
       }
       return;
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
+    if (!state.audioCtx) state.audioCtx = new Ctx();
+    // Never hijack localAudioEl into a suspended AudioContext (that would silence audio on Peer B)
+    if (state.audioCtx.state !== 'running') {
+      drawIdleVisualizer();
+      return;
+    }
     try {
-      state.audioCtx = new Ctx();
       const source = state.audioCtx.createMediaElementSource(localAudioEl);
       const analyser = state.audioCtx.createAnalyser();
       analyser.fftSize = 128;
@@ -735,6 +928,24 @@
       drawVisualizerLoop();
     } catch (err) {
       console.warn('Audio visualizer unavailable:', err);
+    }
+  }
+
+  function drawIdleVisualizer() {
+    const ctx = audioVisualizer.getContext('2d');
+    if (!ctx || state.visualizerSourceCreated) return;
+    ctx.clearRect(0, 0, audioVisualizer.width, audioVisualizer.height);
+    const barCount = 44;
+    const gap = 4;
+    const barWidth = (audioVisualizer.width - gap * (barCount - 1)) / barCount;
+    for (let i = 0; i < barCount; i++) {
+      const h = 10 + Math.sin(i * 0.45) * 6;
+      const x = i * (barWidth + gap);
+      const y = audioVisualizer.height - h;
+      ctx.fillStyle = 'rgba(0, 210, 211, 0.38)';
+      ctx.beginPath();
+      ctx.roundRect(x, y, barWidth, h, 3);
+      ctx.fill();
     }
   }
 
@@ -777,7 +988,6 @@
     return state.playback.isVideo ? localVideoEl : localAudioEl;
   }
 
-  // Local Audio custom player controls
   localAudioEl.volume = Number(localAudioVol.value);
   localAudioVol.addEventListener('input', () => {
     localAudioEl.volume = Number(localAudioVol.value);
@@ -785,11 +995,13 @@
 
   localPlayBtn.addEventListener('click', () => {
     if (!state.playback || state.playback.type !== 'local') return;
+    unlockAudioOnGesture();
     ensureAudioVisualizer();
     if (localAudioEl.paused) {
       state.playback.isPlaying = true;
       state.playback.position = localAudioEl.currentTime;
       state.playbackReceivedAt = Date.now();
+      localAudioEl.muted = false;
       localAudioEl.play().catch(() => {});
       sendWs({
         type: 'playback-sync',
@@ -930,6 +1142,7 @@
   }
 
   autoplayUnlockBtn.addEventListener('click', () => {
+    unlockAudioOnGesture();
     autoplayOverlay.classList.add('hidden');
     if (state.pendingAutoplayAction) {
       const fn = state.pendingAutoplayAction;
@@ -950,6 +1163,7 @@
       localVideoContainer.classList.add('hidden');
       stageSourceBadge.classList.add('hidden');
       resyncBtn.classList.add('hidden');
+      unmutePillBtn.classList.add('hidden');
       stageTitle.textContent = 'Nothing playing yet — paste a YouTube link or drop local songs!';
       localAudioEl.pause();
       localVideoEl.pause();
@@ -976,26 +1190,31 @@
       localVideoEl.pause();
 
       const targetPos = getExpectedPosition();
+      const playerAlreadyExisted = Boolean(state.ytPlayer);
       const player = await ensureYouTubePlayer(playback.videoId, targetPos, playback.isPlaying);
       if (!player) return;
 
-      state.ignoreYtUntil = Date.now() + 1200;
-      if (state.ytLoadedVideoId !== playback.videoId) {
-        state.ytLoadedVideoId = playback.videoId;
-        if (playback.isPlaying) {
-          player.loadVideoById({ videoId: playback.videoId, startSeconds: targetPos });
+      if (playerAlreadyExisted) {
+        state.ignoreYtUntil = Date.now() + 1300;
+        if (state.ytLoadedVideoId !== playback.videoId) {
+          state.ytLoadedVideoId = playback.videoId;
+          if (playback.isPlaying) {
+            player.loadVideoById({ videoId: playback.videoId, startSeconds: targetPos });
+            runYouTubeAutoplayWatchdog(player);
+          } else {
+            player.cueVideoById({ videoId: playback.videoId, startSeconds: targetPos });
+          }
         } else {
-          player.cueVideoById({ videoId: playback.videoId, startSeconds: targetPos });
-        }
-      } else {
-        const current = player.getCurrentTime ? player.getCurrentTime() : 0;
-        if (Math.abs(current - targetPos) > 1.6) {
-          player.seekTo(targetPos, true);
-        }
-        if (playback.isPlaying) {
-          player.playVideo();
-        } else {
-          player.pauseVideo();
+          const current = player.getCurrentTime ? player.getCurrentTime() : 0;
+          if (Math.abs(current - targetPos) > 1.6) {
+            player.seekTo(targetPos, true);
+          }
+          if (playback.isPlaying) {
+            player.playVideo();
+            runYouTubeAutoplayWatchdog(player);
+          } else {
+            player.pauseVideo();
+          }
         }
       }
     } else if (playback.type === 'local') {
@@ -1023,7 +1242,6 @@
         localAudioSub.textContent = `Shared by ${playback.updatedBy || 'Room'}`;
       }
 
-      const targetPos = getExpectedPosition();
       const isNewItem = state.localLoadedItemId !== playback.activeItemId || !activeEl.getAttribute('src');
 
       const syncTimeAndPlay = () => {
@@ -1036,11 +1254,19 @@
         }
         if (playback.isPlaying) {
           if (!playback.isVideo) ensureAudioVisualizer();
+          activeEl.muted = false;
           activeEl.play().catch(() => {
-            showAutoplayPrompt(() => {
-              if (!playback.isVideo) ensureAudioVisualizer();
-              try { activeEl.currentTime = getExpectedPosition(); } catch {}
-              activeEl.play().catch(() => {});
+            // Auto-start muted in sync so second device never stays paused, then 1 tap unmutes
+            activeEl.muted = true;
+            state.autoMutedFallback = true;
+            unmutePillBtn.classList.remove('hidden');
+            activeEl.play().catch(() => {
+              showAutoplayPrompt(() => {
+                if (!playback.isVideo) ensureAudioVisualizer();
+                activeEl.muted = false;
+                try { activeEl.currentTime = getExpectedPosition(); } catch {}
+                activeEl.play().catch(() => {});
+              });
             });
           });
         } else {
@@ -1083,6 +1309,7 @@
 
   // ================= QUEUE & UPLOADS =================
   async function addYouTubeMedia(playNow) {
+    unlockAudioOnGesture();
     const raw = ytUrlInput.value.trim();
     const videoId = extractYouTubeId(raw);
     if (!videoId) {
@@ -1113,6 +1340,7 @@
   function uploadLocalFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length || !state.roomId) return;
+    unlockAudioOnGesture();
 
     const formData = new FormData();
     formData.append('addedBy', state.myName || 'Guest');
@@ -1166,6 +1394,7 @@
 
   function playQueueOffset(delta) {
     if (!state.queue.length) return;
+    unlockAudioOnGesture();
     const currentIdx = state.queue.findIndex((q) => q.id === state.playback?.activeItemId);
     const nextIdx =
       currentIdx === -1
@@ -1198,6 +1427,7 @@
       `;
       el.addEventListener('click', (e) => {
         if (e.target.closest('.queue-remove-btn')) return;
+        unlockAudioOnGesture();
         sendWs({ type: 'queue-play', itemId: item.id });
       });
       el.querySelector('.queue-remove-btn').addEventListener('click', () => {
@@ -1245,6 +1475,16 @@
   }
 
   // ================= ROOM CONNECTION =================
+  function cleanupAllPeers() {
+    for (const p of state.peers.values()) {
+      p.pc?.close();
+      p.stopVoiceMonitor?.();
+      p.audioEl?.remove();
+    }
+    state.peers.clear();
+    remoteAudioBin.innerHTML = '';
+  }
+
   function connectToRoom(roomId, name) {
     state.roomId = roomId;
     state.myName = name;
@@ -1287,7 +1527,6 @@
           state.roomId = msg.roomId;
           state.queue = msg.queue || [];
 
-          // Update URL to shareable invite link
           const newUrl = `${location.origin}/?room=${encodeURIComponent(state.roomId)}`;
           history.replaceState(null, '', `/?room=${encodeURIComponent(state.roomId)}`);
           headerRoomId.textContent = state.roomId;
@@ -1296,22 +1535,22 @@
           lobbyView.classList.add('hidden');
           roomView.classList.remove('hidden');
 
-          // Reset peers map
-          for (const p of state.peers.values()) {
-            p.pc?.close();
-            p.stopVoiceMonitor?.();
-          }
-          state.peers.clear();
+          cleanupAllPeers();
 
           for (const p of msg.peers || []) {
             if (p.id !== state.myPeerId) {
               state.peers.set(p.id, {
                 ...p,
                 pc: null,
-                remoteStream: null,
+                makingOffer: false,
+                ignoreOffer: false,
+                remoteAudioStream: null,
+                remoteVideoStream: null,
+                audioEl: null,
                 pendingIce: [],
                 mutedByMe: false,
                 speaking: false,
+                iceState: 'checking',
               });
             }
           }
@@ -1319,12 +1558,10 @@
           renderParticipantsGrid();
           renderPeopleList();
 
-          // Initiate WebRTC to all existing peers
           for (const peerId of state.peers.keys()) {
             createPeerConnection(peerId, true);
           }
 
-          // Chat history
           chatMessages.innerHTML = '';
           for (const c of msg.chatHistory || []) {
             appendChatMessage(c);
@@ -1343,10 +1580,15 @@
           state.peers.set(p.id, {
             ...p,
             pc: null,
-            remoteStream: null,
+            makingOffer: false,
+            ignoreOffer: false,
+            remoteAudioStream: null,
+            remoteVideoStream: null,
+            audioEl: null,
             pendingIce: [],
             mutedByMe: false,
             speaking: false,
+            iceState: 'checking',
           });
           renderParticipantsGrid();
           renderPeopleList();
@@ -1358,6 +1600,7 @@
           if (p) {
             p.pc?.close();
             p.stopVoiceMonitor?.();
+            p.audioEl?.remove();
             state.peers.delete(msg.peerId);
             renderParticipantsGrid();
             renderPeopleList();
@@ -1413,11 +1656,7 @@
       state.ws.close();
       state.ws = null;
     }
-    for (const p of state.peers.values()) {
-      p.pc?.close();
-      p.stopVoiceMonitor?.();
-    }
-    state.peers.clear();
+    cleanupAllPeers();
     state.myPeerId = null;
     localAudioEl.pause();
     localVideoEl.pause();
@@ -1450,6 +1689,17 @@
 
   joinForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+    unlockAudioOnGesture();
+    // Prime local media elements inside user gesture for mobile autoplay compatibility
+    try {
+      localAudioEl.muted = true;
+      localAudioEl.play().then(() => localAudioEl.pause()).catch(() => {});
+      localAudioEl.muted = false;
+      localVideoEl.muted = true;
+      localVideoEl.play().then(() => localVideoEl.pause()).catch(() => {});
+      localVideoEl.muted = false;
+    } catch {}
+
     const name = displayNameInput.value.trim();
     if (!name) {
       toast('Please enter your name.', 'error');
@@ -1486,6 +1736,7 @@
   copyInvitePanelBtn.addEventListener('click', copyInvite);
 
   resyncBtn.addEventListener('click', () => {
+    unlockAudioOnGesture();
     sendWs({ type: 'request-sync' });
     toast('Synced to room time!', 'info', 1800);
   });
@@ -1528,6 +1779,15 @@
   localNextBtn.addEventListener('click', () => playQueueOffset(1));
   queuePrevBtn.addEventListener('click', () => playQueueOffset(-1));
   queueNextBtn.addEventListener('click', () => playQueueOffset(1));
+  queuePlayAllBtn.addEventListener('click', () => {
+    if (!state.queue.length) {
+      toast('Add songs or YouTube links first!', 'info');
+      return;
+    }
+    unlockAudioOnGesture();
+    sendWs({ type: 'queue-play', itemId: state.queue[0].id });
+    toast('Auto-playing full queue for everyone!', 'success');
+  });
 
   chatForm.addEventListener('submit', (e) => {
     e.preventDefault();

@@ -733,6 +733,55 @@ input[type="text"]:focus {
 }
 .drop-icon { font-size: 2rem; }
 
+.remote-audio-bin {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+}
+
+.unmute-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  background: rgba(11, 13, 20, 0.92);
+  border: 1px solid var(--accent);
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  animation: pulseGlow 1.6s ease-in-out infinite;
+}
+
+@keyframes pulseGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 210, 211, 0.45); }
+  50% { box-shadow: 0 0 0 8px rgba(0, 210, 211, 0); }
+}
+
+.peer-net-status {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(8, 10, 18, 0.75);
+  color: var(--text-muted);
+}
+.peer-net-status.ok { display: none; }
+.peer-net-status.warn {
+  background: rgba(255, 165, 2, 0.25);
+  color: #ffd166;
+  border: 1px solid rgba(255, 165, 2, 0.45);
+}
+
 .reactions-layer {
   position: absolute;
   inset: 0;
@@ -1298,14 +1347,14 @@ input[type="text"]:focus {
   font-size: 0.67rem;
 }
 
-/* Responsive */
+/* Responsive & Mobile Optimization */
 @media (max-width: 980px) {
   .lobby-grid {
     grid-template-columns: 1fr;
   }
   .room-view {
     height: auto;
-    min-height: 100vh;
+    min-height: 100dvh;
     overflow: visible;
   }
   .workspace {
@@ -1315,9 +1364,177 @@ input[type="text"]:focus {
   .sidebar {
     border-left: none;
     border-top: 1px solid var(--border);
-    height: 440px;
+    height: 410px;
   }
   .empty-cards {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .lobby-view {
+    padding: 12px;
+    align-items: flex-start;
+  }
+  .lobby-card {
+    padding: 18px 16px;
+    border-radius: 18px;
+    margin-top: 8px;
+  }
+  .brand-title { font-size: 1.35rem; }
+  .brand-subtitle { font-size: 0.83rem; }
+  input[type="text"] {
+    font-size: 16px; /* prevents iOS Safari auto-zoom */
+    padding: 10px 12px;
+  }
+
+  .topbar {
+    height: auto;
+    padding: 9px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .topbar-left, .topbar-right {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .brand-name-sm { display: none; }
+  .conn-pill { padding: 4px 8px; font-size: 0.75rem; }
+  .peer-count-pill { padding: 4px 9px; font-size: 0.75rem; }
+
+  .main-column {
+    padding: 10px;
+    gap: 10px;
+    overflow-y: visible;
+  }
+  .stage-header {
+    padding: 8px 10px;
+  }
+  .stage-title {
+    font-size: 0.83rem;
+  }
+  .stage-body {
+    max-height: none;
+    min-height: 215px;
+    aspect-ratio: 16 / 10;
+  }
+  .stage-empty {
+    padding: 12px;
+  }
+  .empty-card {
+    padding: 12px;
+    gap: 5px;
+  }
+  .empty-icon { font-size: 1.45rem; }
+  .empty-card h3 { font-size: 0.88rem; }
+  .empty-card p { font-size: 0.75rem; }
+
+  .local-audio-container {
+    padding: 12px 14px 10px;
+  }
+  .audio-visual-stage {
+    gap: 12px;
+  }
+  .vinyl-wrap {
+    width: 72px;
+    height: 72px;
+  }
+  .vinyl-disc {
+    width: 70px;
+    height: 70px;
+  }
+  .vinyl-label {
+    width: 26px;
+    height: 26px;
+    font-size: 0.8rem;
+  }
+  .audio-track-title {
+    font-size: 1rem;
+  }
+  #audio-visualizer {
+    height: 44px;
+    margin-top: 2px;
+  }
+  .custom-player-bar {
+    gap: 7px;
+    padding-top: 8px;
+  }
+  .vol-wrap {
+    display: none;
+  }
+
+  .media-bar {
+    padding: 9px 10px;
+    gap: 8px;
+  }
+  .yt-form {
+    min-width: 0;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .yt-form input {
+    min-width: 100%;
+    font-size: 16px;
+  }
+  .yt-form button {
+    flex: 1;
+    min-height: 40px;
+  }
+  .upload-actions {
+    width: 100%;
+  }
+  #upload-local-btn {
+    width: 100%;
+    min-height: 42px;
+  }
+
+  .call-dock {
+    padding: 10px;
+    min-height: 150px;
+  }
+  .video-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .peer-card {
+    aspect-ratio: 4 / 3;
+  }
+  .peer-avatar-circle {
+    width: 42px;
+    height: 42px;
+    font-size: 1.1rem;
+  }
+  .peer-name-pill {
+    font-size: 0.7rem;
+    max-width: 82px;
+    padding: 3px 7px;
+  }
+  .call-controls {
+    justify-content: center;
+  }
+  .call-controls-left {
+    width: 100%;
+  }
+  .ctrl-btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 42px;
+  }
+  .reaction-bar {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .react-btn {
+    flex: 1;
+    padding: 7px 4px;
+  }
+
+  .sidebar {
+    height: 390px;
+  }
+  .chat-form input {
+    font-size: 16px;
   }
 }
