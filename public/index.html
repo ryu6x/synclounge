@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SyncLounge — Watch Party, Voice/Video & Local Music</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Toast Notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- LOBBY VIEW -->
+  <main id="lobby-view" class="lobby-view">
+    <div class="lobby-backdrop"></div>
+    <section class="lobby-card">
+      <div class="brand-row">
+        <div class="brand-logo">▶</div>
+        <div>
+          <h1 class="brand-title">SyncLounge</h1>
+          <p class="brand-subtitle">Watch YouTube, jam to local songs &amp; hang out live</p>
+        </div>
+      </div>
+
+      <div class="lobby-grid">
+        <div class="lobby-preview">
+          <div class="preview-video-box">
+            <video id="lobby-video" autoplay muted playsinline></video>
+            <div id="lobby-avatar" class="avatar-fallback">
+              <span id="lobby-avatar-letter">?</span>
+              <small id="lobby-preview-status">Camera is off</small>
+            </div>
+            <div class="preview-controls">
+              <button id="lobby-mic-btn" type="button" class="ctrl-pill" data-active="false" title="Toggle Microphone">
+                <span class="icon">🎙️</span>
+                <span class="label">Mic Off</span>
+              </button>
+              <button id="lobby-cam-btn" type="button" class="ctrl-pill" data-active="false" title="Toggle Camera">
+                <span class="icon">📷</span>
+                <span class="label">Cam Off</span>
+              </button>
+            </div>
+          </div>
+          <p class="preview-hint">
+            Tip: Allow mic/camera if you want video call, or join with both off to just chat &amp; listen!
+          </p>
+        </div>
+
+        <form id="join-form" class="lobby-form">
+          <div class="field-group">
+            <label for="display-name">Your Name</label>
+            <input
+              id="display-name"
+              type="text"
+              maxlength="28"
+              placeholder="e.g. Aarav, Priya, Sam..."
+              required
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="room-code-input">Room Code <span class="muted">(leave blank to create new)</span></label>
+            <div class="room-input-row">
+              <input
+                id="room-code-input"
+                type="text"
+                maxlength="24"
+                placeholder="e.g. CHILL99"
+                autocomplete="off"
+              />
+              <button id="create-room-btn" type="button" class="btn-secondary">New Code</button>
+            </div>
+          </div>
+
+          <button id="join-submit-btn" type="submit" class="btn-primary btn-full">
+            Enter Watch Room →
+          </button>
+
+          <div class="feature-pills">
+            <span>🎥 2–3+ Video Call</span>
+            <span>💬 Live Chat</span>
+            <span>📺 Synced YouTube</span>
+            <span>🎵 Shared Local Songs</span>
+          </div>
+        </form>
+      </div>
+
+      <div class="dev-credit-footer">
+        <span class="dev-credit-badge">
+          Developed By <strong>Ryu&lt;/&gt;</strong>
+        </span>
+      </div>
+    </section>
+  </main>
+
+  <!-- ROOM VIEW -->
+  <div id="room-view" class="room-view hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mini">
+          <span class="brand-logo-sm">▶</span>
+          <span class="brand-name-sm">SyncLounge</span>
+        </div>
+        <div class="room-badge" title="Room Code">
+          <span class="room-badge-label">ROOM</span>
+          <strong id="header-room-id">------</strong>
+        </div>
+        <button id="copy-link-btn" type="button" class="btn-ghost btn-sm" title="Copy Invite Link">
+          🔗 Copy Invite Link
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <div class="conn-pill" id="conn-pill">
+          <span class="dot"></span>
+          <span id="conn-label">Connected</span>
+        </div>
+        <div class="peer-count-pill">
+          👥 <span id="peer-count-num">1</span> online
+        </div>
+        <button id="leave-room-btn" type="button" class="btn-danger btn-sm">Leave</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- LEFT/CENTER: STAGE + MEDIA INPUT + VIDEO CALL DOCK -->
+      <div class="main-column">
+        <!-- MEDIA STAGE -->
+        <section id="media-stage" class="media-stage">
+          <div class="stage-header">
+            <div class="now-playing-meta">
+              <span id="stage-source-badge" class="source-badge hidden">YOUTUBE</span>
+              <span id="stage-title" class="stage-title">Nothing playing yet — paste a YouTube link or drop local songs!</span>
+            </div>
+            <div class="stage-actions">
+              <button id="resync-btn" type="button" class="btn-ghost btn-xs hidden" title="Force resync to room timestamp">
+                🔄 Resync
+              </button>
+            </div>
+          </div>
+
+          <div id="stage-body" class="stage-body">
+            <!-- Empty state -->
+            <div id="stage-empty" class="stage-empty">
+              <div class="empty-cards">
+                <div class="empty-card">
+                  <div class="empty-icon">📺</div>
+                  <h3>YouTube Songs &amp; Movies</h3>
+                  <p>Paste any YouTube link below. Play, pause &amp; seek stay synced for everyone.</p>
+                </div>
+                <div class="empty-card" id="empty-drop-card">
+                  <div class="empty-icon">🎵</div>
+                  <h3>Your Local Songs &amp; Videos</h3>
+                  <p>Drop MP3, WAV, M4A, or MP4 files here — everyone in the room hears them live!</p>
+                  <button id="empty-upload-btn" type="button" class="btn-secondary btn-sm">Choose Files</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- YouTube Player Container -->
+            <div id="yt-container" class="yt-container hidden">
+              <div id="yt-player"></div>
+            </div>
+
+            <!-- Local Audio Visualizer + Player -->
+            <div id="local-audio-container" class="local-audio-container hidden">
+              <div class="audio-visual-stage">
+                <div class="vinyl-wrap" id="vinyl-disc">
+                  <div class="vinyl-disc">
+                    <div class="vinyl-label">🎵</div>
+                  </div>
+                </div>
+                <div class="audio-meta-col">
+                  <div class="audio-kicker">SHARED LOCAL TRACK</div>
+                  <h2 id="local-audio-title" class="audio-track-title">Track Title</h2>
+                  <p id="local-audio-sub" class="audio-track-sub">Synced with everyone in the room</p>
+                  <canvas id="audio-visualizer" width="540" height="90"></canvas>
+                </div>
+              </div>
+
+              <div class="custom-player-bar">
+                <button id="local-prev-btn" type="button" class="icon-btn" title="Previous">⏮</button>
+                <button id="local-play-btn" type="button" class="play-circle-btn" title="Play / Pause">▶</button>
+                <button id="local-next-btn" type="button" class="icon-btn" title="Next">⏭</button>
+                <span id="local-current-time" class="time-text">0:00</span>
+                <input id="local-seek-bar" type="range" min="0" max="100" value="0" step="0.1" class="seek-slider" />
+                <span id="local-duration-time" class="time-text">0:00</span>
+                <div class="vol-wrap">
+                  <span>🔊</span>
+                  <input id="local-audio-vol" type="range" min="0" max="1" step="0.02" value="0.85" class="vol-slider" title="Your local volume" />
+                </div>
+              </div>
+              <audio id="local-audio-el" preload="auto"></audio>
+            </div>
+
+            <!-- Local Video Container -->
+            <div id="local-video-container" class="local-video-container hidden">
+              <video id="local-video-el" controls playsinline preload="auto"></video>
+            </div>
+
+            <!-- Autoplay Unlock Overlay -->
+            <div id="autoplay-overlay" class="autoplay-overlay hidden">
+              <button id="autoplay-unlock-btn" type="button" class="btn-primary">
+                🔊 Tap to Sync &amp; Enable Audio
+              </button>
+            </div>
+
+            <!-- Drag & Drop Upload Overlay -->
+            <div id="drop-overlay" class="drop-overlay hidden">
+              <div class="drop-box">
+                <span class="drop-icon">⬆️</span>
+                <strong>Drop your songs or videos here</strong>
+                <small>They'll stream directly to everyone in this room</small>
+              </div>
+            </div>
+
+            <!-- Floating Emoji Reactions -->
+            <div id="reactions-layer" class="reactions-layer"></div>
+          </div>
+        </section>
+
+        <!-- ADD MEDIA BAR -->
+        <section class="media-bar">
+          <form id="yt-form" class="yt-form">
+            <input
+              id="yt-url-input"
+              type="text"
+              placeholder="Paste YouTube link (song, movie, shorts)..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn-primary btn-sm" data-mode="play">Play Now</button>
+            <button type="button" id="yt-queue-btn" class="btn-secondary btn-sm">+ Queue</button>
+          </form>
+
+          <div class="upload-actions">
+            <input
+              id="local-file-input"
+              type="file"
+              accept="audio/*,video/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.webm,.mkv"
+              multiple
+              hidden
+            />
+            <button id="upload-local-btn" type="button" class="btn-accent btn-sm">
+              🎵 Add Local Songs / Video
+            </button>
+          </div>
+        </section>
+
+        <!-- Upload Progress Strip -->
+        <div id="upload-progress-bar" class="upload-progress hidden">
+          <div class="upload-progress-text">
+            <span id="upload-status-label">Uploading...</span>
+            <span id="upload-percent-label">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="upload-progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <!-- WEBRTC PARTICIPANTS & CONTROLS -->
+        <section class="call-dock">
+          <div id="video-grid" class="video-grid">
+            <!-- Participant cards rendered dynamically -->
+          </div>
+
+          <div class="call-controls">
+            <div class="call-controls-left">
+              <button id="mic-toggle-btn" type="button" class="ctrl-btn" data-active="false">
+                <span class="ctrl-icon">🎙️</span>
+                <span class="ctrl-label">Mic Off</span>
+              </button>
+              <button id="cam-toggle-btn" type="button" class="ctrl-btn" data-active="false">
+                <span class="ctrl-icon">📷</span>
+                <span class="ctrl-label">Cam Off</span>
+              </button>
+            </div>
+
+            <div class="reaction-bar" title="Send reaction">
+              <button type="button" class="react-btn" data-emoji="🔥">🔥</button>
+              <button type="button" class="react-btn" data-emoji="❤️">❤️</button>
+              <button type="button" class="react-btn" data-emoji="😂">😂</button>
+              <button type="button" class="react-btn" data-emoji="🎵">🎵</button>
+              <button type="button" class="react-btn" data-emoji="👏">👏</button>
+              <button type="button" class="react-btn" data-emoji="🍿">🍿</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT SIDEBAR: CHAT / QUEUE / PEOPLE -->
+      <aside class="sidebar">
+        <div class="sidebar-tabs">
+          <button type="button" class="tab-btn active" data-tab="chat">
+            💬 Chat <span id="chat-unread-dot" class="unread-dot hidden"></span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="queue">
+            🎶 Playlist <span id="queue-count-badge" class="count-badge">0</span>
+          </button>
+          <button type="button" class="tab-btn" data-tab="people">
+            👥 People <span id="people-count-badge" class="count-badge">1</span>
+          </button>
+        </div>
+
+        <!-- CHAT PANEL -->
+        <div id="tab-chat" class="tab-panel active">
+          <div id="chat-messages" class="chat-messages"></div>
+          <form id="chat-form" class="chat-form">
+            <input
+              id="chat-input"
+              type="text"
+              maxlength="1000"
+              placeholder="Message everyone..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn-primary btn-sm">Send</button>
+          </form>
+        </div>
+
+        <!-- PLAYLIST / QUEUE PANEL -->
+        <div id="tab-queue" class="tab-panel">
+          <div class="queue-toolbar">
+            <span>Shared Queue</span>
+            <div class="queue-toolbar-btns">
+              <button id="queue-prev-btn" type="button" class="btn-ghost btn-xs">⏮ Prev</button>
+              <button id="queue-next-btn" type="button" class="btn-ghost btn-xs">Next ⏭</button>
+            </div>
+          </div>
+          <div id="queue-list" class="queue-list">
+            <div class="queue-empty">Queue is empty. Add a YouTube link or local song!</div>
+          </div>
+        </div>
+
+        <!-- PEOPLE PANEL -->
+        <div id="tab-people" class="tab-panel">
+          <div class="invite-box">
+            <p>Share this link so 2–3+ friends can join your room:</p>
+            <div class="invite-link-row">
+              <input id="invite-url-input" type="text" readonly />
+              <button id="copy-invite-panel-btn" type="button" class="btn-primary btn-xs">Copy</button>
+            </div>
+          </div>
+          <div id="people-list" class="people-list"></div>
+        </div>
+
+        <div class="sidebar-dev-credit">
+          <span class="dev-credit-badge dev-credit-compact">
+            Developed By <strong>Ryu&lt;/&gt;</strong>
+          </span>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

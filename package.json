@@ -1,0 +1,15 @@
+{
+  "name": "synclounge-watch-party",
+  "version": "1.0.0",
+  "description": "Real-time watch party & music room with WebRTC mic/webcam, text chat, synced YouTube player, and shared local song streaming",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "multer": "^2.5.0",
+    "ws": "^8.18.0"
+  }
+}
